@@ -210,14 +210,32 @@ static void datum_api_resolve_display_host(const char *configured_addr, const T_
 	snprintf(out, out_sz, "%s", (vardata && vardata->request_host[0]) ? vardata->request_host : "<GATEWAY_LAN_IP>");
 }
 
+// The host part of an endpoint URI, HTML-escaped and always terminated
+// within out: strncpy_html_escape() leaves no terminator when the escaped
+// text fills the buffer, which a long enough Host header does.  An IPv6
+// literal gets the brackets a URI needs ("[::1]:23334", not "::1:23334");
+// a Host header keeps the ones it came with.
+static void datum_api_endpoint_host(const char *configured_addr, const T_DATUM_API_DASH_VARS *vardata, char *out, size_t out_sz) {
+	char host[256], bracketed[260];
+	const char *h = host;
+	size_t n;
+	
+	datum_api_resolve_display_host(configured_addr, vardata, host, sizeof(host));
+	if (host[0] != '[' && strchr(host, ':')) {
+		snprintf(bracketed, sizeof(bracketed), "[%s]", host);
+		h = bracketed;
+	}
+	n = strncpy_html_escape(out, h, out_sz - 1);
+	out[n] = 0;
+}
+
 void datum_api_var_STRATUM_V1_ENDPOINT(char *buffer, size_t buffer_size, const T_DATUM_API_DASH_VARS *vardata) {
-	char host[256], esc_host[256];
+	char esc_host[256];
 	if (datum_config.stratum_v1_listen_port <= 0) {
 		snprintf(buffer, buffer_size, "Disabled");
 		return;
 	}
-	datum_api_resolve_display_host(datum_config.stratum_v1_listen_addr, vardata, host, sizeof(host));
-	strncpy_html_escape(esc_host, host, sizeof(esc_host));
+	datum_api_endpoint_host(datum_config.stratum_v1_listen_addr, vardata, esc_host, sizeof(esc_host));
 	snprintf(buffer, buffer_size, "stratum+tcp://%s:%d", esc_host, datum_config.stratum_v1_listen_port);
 }
 void datum_api_var_STRATUM_ACTIVE_THREADS(char *buffer, size_t buffer_size, const T_DATUM_API_DASH_VARS *vardata) {
@@ -233,7 +251,7 @@ void datum_api_var_STRATUM_HASHRATE_ESTIMATE(char *buffer, size_t buffer_size, c
 	snprintf(buffer, buffer_size, "%.2f Th/sec", vardata->STRATUM_HASHRATE_ESTIMATE);
 }
 void datum_api_var_STRATUM_V2_ENDPOINT(char *buffer, size_t buffer_size, const T_DATUM_API_DASH_VARS *vardata) {
-	char host[256], esc_host[256];
+	char esc_host[256];
 	const char *k;
 	if (!datum_config.stratum_v2_listen_port) {
 		snprintf(buffer, buffer_size, "Disabled");
@@ -243,8 +261,7 @@ void datum_api_var_STRATUM_V2_ENDPOINT(char *buffer, size_t buffer_size, const T
 		snprintf(buffer, buffer_size, "Starting");
 		return;
 	}
-	datum_api_resolve_display_host(datum_config.stratum_v2_listen_addr, vardata, host, sizeof(host));
-	strncpy_html_escape(esc_host, host, sizeof(esc_host));
+	datum_api_endpoint_host(datum_config.stratum_v2_listen_addr, vardata, esc_host, sizeof(esc_host));
 	k = datum_sv2_authority_pubkey_base58();
 	if (k && k[0]) {
 		snprintf(buffer, buffer_size, "stratum2+tcp://%s:%d/%s", esc_host, datum_config.stratum_v2_listen_port, k);
