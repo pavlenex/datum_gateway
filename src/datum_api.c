@@ -1021,7 +1021,7 @@ struct MHD_Response *datum_api_thread_dashboard_inner(const bool have_admin) {
 				thr = 0.0;
 				subs = 0;
 				conns = 0;
-
+				
 				for(ii=0;ii<app->max_clients_thread;ii++) {
 					if (app->datum_threads[j].client_data[ii].fd > 0) {
 						conns++;
@@ -1140,13 +1140,13 @@ int datum_api_client_dashboard(struct MHD_Connection *connection) {
 					if (app->datum_threads[j].client_data[ii].fd > 0) {
 						for (pos = 0; (m = datum_api_next_miner(app, &app->datum_threads[j].client_data[ii], &pos)) != NULL;) {
 							sz = datum_buf_append_snprintf(output, max_sz, sz, "<TR><TD>%d/%d</TD>", j,ii);
-
+							
 							sz = datum_buf_append_snprintf(output, max_sz, sz, "<TD>%s</TD>", app->datum_threads[j].client_data[ii].rem_host);
-
+							
 							sz = datum_buf_append_snprintf(output, max_sz, sz, "<TD>");
 							sz = datum_buf_append_html_escape(output, max_sz, sz, m->last_auth_username);
 							sz = datum_buf_append_snprintf(output, max_sz, sz, "</TD>");
-
+							
 							if (m->subscribed) {
 								if (a) {
 									const T_DATUM_SV2_CHANNEL *ch = (const T_DATUM_SV2_CHANNEL *)m;
@@ -1154,22 +1154,22 @@ int datum_api_client_dashboard(struct MHD_Connection *connection) {
 								} else {
 									sz = datum_buf_append_snprintf(output, max_sz, sz, "<TD> <span style=\"font-family: monospace;\">%4.4x</span> %.1fs</TD>", m->sid, (double)(tsms - m->subscribe_tsms)/1000.0);
 								}
-
+								
 								if (m->stats.last_share_tsms) {
 									sz = datum_buf_append_snprintf(output, max_sz, sz, "<TD>%.1fs</TD>", (double)(tsms - m->stats.last_share_tsms)/1000.0);
 								} else {
 									sz = datum_buf_append_snprintf(output, max_sz, sz, "<TD>N/A</TD>");
 								}
-
+								
 								sz = datum_buf_append_snprintf(output, max_sz, sz, "<TD>%"PRIu64"</TD>", m->current_diff);
 								sz = datum_buf_append_snprintf(output, max_sz, sz, "<TD>%"PRIu64" (%"PRIu64")</TD>", m->share_diff_accepted, m->share_count_accepted);
-
+								
 								hr = 0.0;
 								if (m->share_diff_accepted > 0) {
 									hr = ((double)m->share_diff_rejected / (double)(m->share_diff_accepted + m->share_diff_rejected))*100.0;
 								}
 								sz = datum_buf_append_snprintf(output, max_sz, sz, "<TD>%"PRIu64" (%"PRIu64") %.2f%%</TD>", m->share_diff_rejected, m->share_count_rejected, hr);
-
+								
 								astat = m->stats.active_index?0:1; // inverted
 								hr = 0.0;
 								if ((m->stats.last_swap_ms > 0) && (m->stats.diff_accepted[astat] > 0)) {
@@ -1183,20 +1183,20 @@ int datum_api_client_dashboard(struct MHD_Connection *connection) {
 								} else {
 									sz = datum_buf_append_snprintf(output, max_sz, sz, "<TD>N/A</TD>");
 								}
-
+								
 								if (m->coinbase_selection < (sizeof(cbnames) / sizeof(cbnames[0]))) {
 									sz = datum_buf_append_snprintf(output, max_sz, sz, "<TD>%s</TD>", cbnames[m->coinbase_selection]);
 								} else {
 									sz = datum_buf_append_snprintf(output, max_sz, sz, "<TD>Unknown</TD>");
 								}
-
+								
 								sz = datum_buf_append_snprintf(output, max_sz, sz, "<TD>");
 								sz = datum_buf_append_html_escape(output, max_sz, sz, m->useragent);
 								sz = datum_buf_append_snprintf(output, max_sz, sz, "</TD>");
 							} else {
 								sz = datum_buf_append_snprintf(output, max_sz, sz, "<TD COLSPAN=\"8\">%s</TD>", a ? "No Open Channels" : "Not Subscribed");
 							}
-
+							
 							sz = datum_buf_append_snprintf(output, max_sz, sz, "<TD><button name='kill_client' value='%s%d_%d_%lu_%lu' onclick=\"sendPostRequest('/cmd', {cmd:'kill_client',tid:%d,cid:%d,t:%lu,id:%lu,v2:%s}); return false;\">Kick</button></TD></TR>", a ? "v" : "", j, ii, (unsigned long)m->connect_tsms, (unsigned long)m->unique_id, j, ii, (unsigned long)m->connect_tsms, (unsigned long)m->unique_id, a ? "true" : "false");
 						}
 					}
