@@ -1009,13 +1009,17 @@ struct MHD_Response *datum_api_thread_dashboard_inner(const bool have_admin) {
 	int a, pos;
 	const int max_threads = (global_stratum_app ? global_stratum_app->max_threads : 0) + (global_sv2_app ? global_sv2_app->max_threads : 0);
 	int v1_conns = 0, sv2_conns = 0;
+	T_DATUM_API_DASH_VARS vardata;
 	if (global_stratum_app) {
 		for (j = 0; j < global_stratum_app->max_threads; ++j) v1_conns += global_stratum_app->datum_threads[j].connected_clients;
 	}
 	if (global_sv2_app) {
 		for (j = 0; j < global_sv2_app->max_threads; ++j) sv2_conns += global_sv2_app->datum_threads[j].connected_clients;
 	}
-	const bool default_sv2 = (datum_config.stratum_v2_listen_port > 0) && (sv2_conns > 0 && v1_conns == 0);
+	// the Status page's default tab
+	memset(&vardata, 0, sizeof(vardata));
+	datum_api_dash_stats(&vardata);
+	const bool default_sv2 = datum_api_default_sv2_tab(&vardata);
 	
 	max_sz = www_threads_top_html_sz + www_foot_html_sz + (max_threads * 512) + 4096; // approximate max size of each row
 	output = calloc(max_sz+16,1);
@@ -1117,7 +1121,8 @@ int datum_api_client_dashboard(struct MHD_Connection *connection) {
 	
 	T_DATUM_SOCKET_APP *app;
 	int a, pos;
-	int v1_conns = 0, sv2_conns = 0, sv2_channels = 0;
+	int v1_conns = 0, sv2_conns = 0, sv2_channels = 0, sv2_rows = 0;
+	T_DATUM_API_DASH_VARS vardata;
 	
 	if (global_stratum_app) {
 		for (i = 0; i < global_stratum_app->max_threads; ++i) {
@@ -1129,10 +1134,21 @@ int datum_api_client_dashboard(struct MHD_Connection *connection) {
 			sv2_conns += global_sv2_app->datum_threads[i].connected_clients;
 		}
 		sv2_channels = datum_sv2_global_client_count();
+		// the SV2 tab counts its rows, as the SV1 tab does
+		for (j = 0; j < global_sv2_app->max_threads; ++j) {
+			for (ii = 0; ii < global_sv2_app->max_clients_thread; ++ii) {
+				if (global_sv2_app->datum_threads[j].client_data[ii].fd > 0) {
+					for (pos = 0; datum_api_next_miner(global_sv2_app, &global_sv2_app->datum_threads[j].client_data[ii], &pos) != NULL;) sv2_rows++;
+				}
+			}
+		}
 	}
 	// an SV2 connection has a row per open channel, and one if it has none
 	connected_clients = v1_conns + sv2_conns + sv2_channels;
-	const bool default_sv2 = (datum_config.stratum_v2_listen_port > 0) && ((sv2_channels > 0 || sv2_conns > 0) && v1_conns == 0);
+	// the Status page's default tab
+	memset(&vardata, 0, sizeof(vardata));
+	datum_api_dash_stats(&vardata);
+	const bool default_sv2 = datum_api_default_sv2_tab(&vardata);
 	
 	// Worst-case escaped row ~1146 (user) + ~508 (ua) + cells; 3072 B/row + slack.
 	max_sz = www_clients_top_html_sz + www_foot_html_sz + ((size_t)connected_clients * 3072) + 8192;
@@ -1145,7 +1161,7 @@ int datum_api_client_dashboard(struct MHD_Connection *connection) {
 	
 	sz = datum_buf_append_snprintf(output, max_sz, 0, "%s", www_clients_top_html);
 	sz = datum_buf_append_snprintf(output, max_sz, sz, "<form action='/cmd' method='post'><input type='hidden' name='csrf' value='%s' />", datum_config.api_csrf_token);
-	sz = datum_buf_append_snprintf(output, max_sz, sz, "<div class=\"stratum-tabs\"><input type=\"radio\" name=\"clients_tab\" id=\"tab_sv1\" %s><input type=\"radio\" name=\"clients_tab\" id=\"tab_sv2\" %s><div class=\"stratum-tab-bar\"><label for=\"tab_sv1\">SV1 (%d)</label><label for=\"tab_sv2\">SV2 (%d)</label></div>", default_sv2 ? "" : "checked", default_sv2 ? "checked" : "", v1_conns, sv2_channels);
+	sz = datum_buf_append_snprintf(output, max_sz, sz, "<div class=\"stratum-tabs\"><input type=\"radio\" name=\"clients_tab\" id=\"tab_sv1\" %s><input type=\"radio\" name=\"clients_tab\" id=\"tab_sv2\" %s><div class=\"stratum-tab-bar\"><label for=\"tab_sv1\">SV1 (%d)</label><label for=\"tab_sv2\">SV2 (%d)</label></div>", default_sv2 ? "" : "checked", default_sv2 ? "checked" : "", v1_conns, sv2_rows);
 	
 	for (a = 0; a < 2; ++a) {
 		app = a ? global_sv2_app : global_stratum_app;

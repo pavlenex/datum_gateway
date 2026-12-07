@@ -184,6 +184,12 @@ td:not(.label) {
 
 .stratum-tab-panel {
 	display: none;
+	overflow-x: auto;
+}
+
+/* a card with tabs keeps to the window's width, so its tab bar stays in view on a phone */
+.table-container:has(.stratum-tabs) {
+	min-width: 0;
 }
 
 #tab_sv1:checked ~ #panel_sv1,
