@@ -132,8 +132,9 @@ channel aggregation.
 
 The dashboard shows the Stratum V2 server next to the V1 one:
 
-- Status: whether it listens, the authority key miners pin, its threads,
-  connections, open channels and estimated hashrate.
+- Status: its `stratum2+tcp://<host>:<port>/<authority_key>` endpoint URI
+  (Section 4.7 of the Stratum V2 specification), threads, connections, open
+  channels and estimated hashrate.
 - Clients: a row per open channel, so a proxy with several channels on one
   connection has several rows, and one row, not subscribed, for a
   connection with no channel open. The total hashrate counts both servers.
@@ -142,5 +143,5 @@ The dashboard shows the Stratum V2 server next to the V1 one:
 
 Stratum V2 rows and threads are marked `v2`, since both servers number
 their threads and client slots from 0. The gateway's periodic stats line
-in the log also counts the open channels and their estimated hashrate.
-The JSON API does not show the Stratum V2 server yet.
+in the log also counts the open channels and their estimated hashrate, and
+`/v1/stratum_server_info` includes a `stratumV2` summary object.

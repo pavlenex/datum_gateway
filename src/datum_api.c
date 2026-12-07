@@ -44,6 +44,8 @@
 #include <string.h>
 #include <microhttpd.h>
 #include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <netinet/in.h>
 #include <pthread.h>
 #include <inttypes.h>
@@ -148,6 +150,76 @@ void datum_api_var_DATUM_POOL_DIFF(char *buffer, size_t buffer_size, const T_DAT
 void datum_api_var_DATUM_POOL_PUBKEY(char *buffer, size_t buffer_size, const T_DATUM_API_DASH_VARS *vardata) {
 	snprintf(buffer, buffer_size, "%s", datum_config.datum_pool_pubkey);
 }
+static void datum_api_extract_request_host(struct MHD_Connection *connection, char *out, size_t out_sz) {
+	const char *host_hdr;
+	size_t len;
+	if (!out_sz) return;
+	out[0] = 0;
+	if (!connection) return;
+	host_hdr = MHD_lookup_connection_value(connection, MHD_HEADER_KIND, "Host");
+	if (!host_hdr || !host_hdr[0]) return;
+	if (host_hdr[0] == '[') {
+		const char *rb = strchr(host_hdr, ']');
+		len = rb ? (size_t)(rb - host_hdr + 1) : strlen(host_hdr);
+	} else {
+		const char *colon = strchr(host_hdr, ':');
+		len = colon ? (size_t)(colon - host_hdr) : strlen(host_hdr);
+	}
+	if (len >= out_sz) len = out_sz - 1;
+	memcpy(out, host_hdr, len);
+	out[len] = 0;
+}
+
+static void datum_api_resolve_display_host(const char *configured_addr, const T_DATUM_API_DASH_VARS *vardata, char *out, size_t out_sz) {
+	struct ifaddrs *ifaddr = NULL, *ifa;
+	const char *env_host;
+	if (!out_sz) return;
+	out[0] = 0;
+	if (configured_addr && configured_addr[0] && strcmp(configured_addr, "0.0.0.0") != 0 && strcmp(configured_addr, "::") != 0) {
+		snprintf(out, out_sz, "%s", configured_addr);
+		return;
+	}
+	if (vardata && vardata->request_host[0] &&
+	    strcmp(vardata->request_host, "localhost") != 0 &&
+	    strcmp(vardata->request_host, "127.0.0.1") != 0 &&
+	    strcmp(vardata->request_host, "[::1]") != 0 &&
+	    strcmp(vardata->request_host, "0.0.0.0") != 0) {
+		snprintf(out, out_sz, "%s", vardata->request_host);
+		return;
+	}
+	env_host = getenv("DATUM_HOST_IP");
+	if (env_host && env_host[0]) {
+		snprintf(out, out_sz, "%s", env_host);
+		return;
+	}
+	if (getifaddrs(&ifaddr) == 0) {
+		for (ifa = ifaddr; ifa != NULL; ifa = ifa->ifa_next) {
+			if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET) continue;
+			if (!(ifa->ifa_flags & IFF_UP) || (ifa->ifa_flags & IFF_LOOPBACK)) continue;
+			const struct sockaddr_in *sin = (const struct sockaddr_in *)ifa->ifa_addr;
+			uint32_t ip = ntohl(sin->sin_addr.s_addr);
+			// Skip loopback (127.0.0.0/8) and default Docker bridge range (172.16.0.0/12)
+			if ((ip >> 24) == 127 || (ip & 0xfff00000u) == 0xac100000u) continue;
+			if (inet_ntop(AF_INET, &sin->sin_addr, out, (socklen_t)out_sz)) {
+				break;
+			}
+		}
+		freeifaddrs(ifaddr);
+		if (out[0]) return;
+	}
+	snprintf(out, out_sz, "%s", (vardata && vardata->request_host[0]) ? vardata->request_host : "<GATEWAY_LAN_IP>");
+}
+
+void datum_api_var_STRATUM_V1_ENDPOINT(char *buffer, size_t buffer_size, const T_DATUM_API_DASH_VARS *vardata) {
+	char host[256], esc_host[256];
+	if (datum_config.stratum_v1_listen_port <= 0) {
+		snprintf(buffer, buffer_size, "Disabled");
+		return;
+	}
+	datum_api_resolve_display_host(datum_config.stratum_v1_listen_addr, vardata, host, sizeof(host));
+	strncpy_html_escape(esc_host, host, sizeof(esc_host));
+	snprintf(buffer, buffer_size, "stratum+tcp://%s:%d", esc_host, datum_config.stratum_v1_listen_port);
+}
 void datum_api_var_STRATUM_ACTIVE_THREADS(char *buffer, size_t buffer_size, const T_DATUM_API_DASH_VARS *vardata) {
 	snprintf(buffer, buffer_size, "%d", vardata->STRATUM_ACTIVE_THREADS);
 }
@@ -160,18 +232,25 @@ void datum_api_var_STRATUM_TOTAL_SUBSCRIPTIONS(char *buffer, size_t buffer_size,
 void datum_api_var_STRATUM_HASHRATE_ESTIMATE(char *buffer, size_t buffer_size, const T_DATUM_API_DASH_VARS *vardata) {
 	snprintf(buffer, buffer_size, "%.2f Th/sec", vardata->STRATUM_HASHRATE_ESTIMATE);
 }
-void datum_api_var_STRATUM_V2_STATUS(char *buffer, size_t buffer_size, const T_DATUM_API_DASH_VARS *vardata) {
+void datum_api_var_STRATUM_V2_ENDPOINT(char *buffer, size_t buffer_size, const T_DATUM_API_DASH_VARS *vardata) {
+	char host[256], esc_host[256];
+	const char *k;
 	if (!datum_config.stratum_v2_listen_port) {
 		snprintf(buffer, buffer_size, "Disabled");
-	} else if (!global_sv2_app) {
-		snprintf(buffer, buffer_size, "Starting");
-	} else {
-		snprintf(buffer, buffer_size, "Listening on port %d", datum_config.stratum_v2_listen_port);
+		return;
 	}
-}
-void datum_api_var_STRATUM_V2_AUTHORITY_KEY(char *buffer, size_t buffer_size, const T_DATUM_API_DASH_VARS *vardata) {
-	const char *k = datum_sv2_authority_pubkey_base58();
-	snprintf(buffer, buffer_size, "%s", k[0] ? k : "N/A");
+	if (!global_sv2_app) {
+		snprintf(buffer, buffer_size, "Starting");
+		return;
+	}
+	datum_api_resolve_display_host(datum_config.stratum_v2_listen_addr, vardata, host, sizeof(host));
+	strncpy_html_escape(esc_host, host, sizeof(esc_host));
+	k = datum_sv2_authority_pubkey_base58();
+	if (k && k[0]) {
+		snprintf(buffer, buffer_size, "stratum2+tcp://%s:%d/%s", esc_host, datum_config.stratum_v2_listen_port, k);
+	} else {
+		snprintf(buffer, buffer_size, "stratum2+tcp://%s:%d", esc_host, datum_config.stratum_v2_listen_port);
+	}
 }
 void datum_api_var_STRATUM_V2_ACTIVE_THREADS(char *buffer, size_t buffer_size, const T_DATUM_API_DASH_VARS *vardata) {
 	snprintf(buffer, buffer_size, "%d", vardata->STRATUM_V2_ACTIVE_THREADS);
@@ -267,13 +346,13 @@ DATUM_API_VarEntry var_entries[] = {
 	{"DATUM_POOL_PUBKEY", datum_api_var_DATUM_POOL_PUBKEY},
 	{"DATUM_PROCESS_UPTIME", datum_api_var_DATUM_PROCESS_UPTIME},
 	
+	{"STRATUM_V1_ENDPOINT", datum_api_var_STRATUM_V1_ENDPOINT},
 	{"STRATUM_ACTIVE_THREADS", datum_api_var_STRATUM_ACTIVE_THREADS},
 	{"STRATUM_TOTAL_CONNECTIONS", datum_api_var_STRATUM_TOTAL_CONNECTIONS},
 	{"STRATUM_TOTAL_SUBSCRIPTIONS", datum_api_var_STRATUM_TOTAL_SUBSCRIPTIONS},
 	{"STRATUM_HASHRATE_ESTIMATE", datum_api_var_STRATUM_HASHRATE_ESTIMATE},
 	
-	{"STRATUM_V2_STATUS", datum_api_var_STRATUM_V2_STATUS},
-	{"STRATUM_V2_AUTHORITY_KEY", datum_api_var_STRATUM_V2_AUTHORITY_KEY},
+	{"STRATUM_V2_ENDPOINT", datum_api_var_STRATUM_V2_ENDPOINT},
 	{"STRATUM_V2_ACTIVE_THREADS", datum_api_var_STRATUM_V2_ACTIVE_THREADS},
 	{"STRATUM_V2_TOTAL_CONNECTIONS", datum_api_var_STRATUM_V2_TOTAL_CONNECTIONS},
 	{"STRATUM_V2_TOTAL_CHANNELS", datum_api_var_STRATUM_V2_TOTAL_CHANNELS},
@@ -317,7 +396,7 @@ size_t datum_api_fill_var(const char * const var_start, const size_t var_name_le
 	}
 	
 	// Skip running STRATUM_JOB functions if there's no sjob
-	if (var_start[8] == 'J' && !vardata->sjob) {
+	if (var_name_len > 12 && strncmp(var_start, "STRATUM_JOB_", 12) == 0 && !vardata->sjob) {
 		// Leave blank for now
 		return 0;
 	}
@@ -1748,6 +1827,7 @@ int datum_api_homepage(struct MHD_Connection *connection) {
 	
 	memset(&vardata, 0, sizeof(T_DATUM_API_DASH_VARS));
 	
+	datum_api_extract_request_host(connection, vardata.request_host, sizeof(vardata.request_host));
 	datum_api_dash_stats(&vardata);
 	
 	output[0] = 0;
