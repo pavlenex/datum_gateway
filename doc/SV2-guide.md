@@ -15,6 +15,7 @@ For protocol architecture and build-backend reference details, see [STRATUM_V2.m
 
 - A machine on the same local network (LAN) as your mining hardware (Linux, macOS, or Windows with Docker; Linux recommended for production farms).
 - **[Bitcoin Core 29.0 or newer](https://bitcoincore.org/en/download/)** (required for `blockreservedweight`).
+- **Docker** (Docker Desktop or OrbStack on macOS/Windows, or Docker Engine on Linux) if using Option A — make sure the Docker daemon is running before Step 3.
 - A **Bitcoin mainnet address** you control for mining payouts.
 - Your Gateway machine's **LAN IP address** (for example `192.168.1.66`; run `hostname -I` on Linux or `ipconfig getifaddr en0` on macOS). Miners on your network will connect to this IP.
 
@@ -24,27 +25,25 @@ For protocol architecture and build-backend reference details, see [STRATUM_V2.m
 
 DATUM Gateway requires RPC access to a **fully synced** Bitcoin Core node with reserved coinbase weight for pooled payouts.
 
-1. Add the following settings to your `bitcoin.conf` (located in `~/.bitcoin/bitcoin.conf` on Linux, or `~/Library/Application Support/Bitcoin/bitcoin.conf` on macOS):
+1. Add the following settings to your `bitcoin.conf` (located in `~/.bitcoin/bitcoin.conf` on Linux, or `~/Library/Application Support/Bitcoin/bitcoin.conf` on macOS). If the file already exists, replace any duplicate `rpcuser`/`rpcpassword` lines and keep your existing `prune=` setting if you run a pruned node:
 
    ```ini
    server=1
    rpcuser=datumrpc
    rpcpassword=REPLACE_WITH_A_STRONG_PASSWORD
    rpcallowip=127.0.0.1
-   # If running DATUM Gateway inside Docker bridge mode, also allow Docker's subnet and bind RPC:
+   # Needed for Docker bridge mode on Linux (native installs can omit these two lines):
    rpcallowip=172.16.0.0/12
-   rpcallowip=192.168.0.0/16
    rpcbind=0.0.0.0
 
    # Required by DATUM for pooled payout outputs in the coinbase transaction:
-   blockmaxweight=4000000
    blockreservedweight=66000
 
-   # Instant new-block notification to DATUM Gateway's local API port:
+   # Recommended: instant new-block notification to DATUM Gateway's local API port (falls back automatically if omitted):
    blocknotify=curl -fsS --connect-timeout 2 --max-time 5 --output /dev/null http://127.0.0.1:7152/NOTIFY
    ```
 
-2. Start (or restart) Bitcoin Core and wait until Initial Block Download (IBD) finishes:
+2. Start (or restart) Bitcoin Core and wait until Initial Block Download (IBD) finishes. If using Bitcoin-Qt on macOS/Windows, wait until the GUI shows fully synced; otherwise verify via CLI:
 
    ```bash
    bitcoin-cli getblockchaininfo
@@ -72,16 +71,11 @@ Edit `~/datum-config/config.json`:
 ```json
 {
   "bitcoind": {
-    "rpcurl": "http://127.0.0.1:8332",
+    "rpcurl": "http://host.docker.internal:8332",
     "rpcuser": "datumrpc",
-    "rpcpassword": "REPLACE_WITH_A_STRONG_PASSWORD",
-    "notify_fallback": true
-  },
-  "stratum": {
-    "listen_port": 23334
+    "rpcpassword": "REPLACE_WITH_A_STRONG_PASSWORD"
   },
   "stratum_v2": {
-    "listen_port": 23335,
     "authority_key_file": "/app/config/datum_sv2_authority.key"
   },
   "mining": {
@@ -91,41 +85,26 @@ Edit `~/datum-config/config.json`:
   "api": {
     "listen_port": 7152,
     "admin_password": "REPLACE_WITH_DASHBOARD_PASSWORD",
-    "allow_insecure_auth": true,
-    "modify_conf": false
-  },
-  "logger": {
-    "log_to_console": true,
-    "log_level_console": 2
-  },
-  "datum": {
-    "pool_host": "datum-beta1.mine.ocean.xyz",
-    "pool_port": 28915,
-    "pool_pass_workers": true,
-    "pool_pass_full_users": true,
-    "pooled_mining_only": true
+    "allow_insecure_auth": true
   }
 }
 ```
 
+*(Stratum V2 on port `23335`, Stratum V1 on port `23334`, OCEAN pooled mining via `datum-beta1.mine.ocean.xyz:28915`, and console logging are all enabled by default and don't need to be repeated here.)*
+
 ### Key Settings to Check
-- **`bitcoind.rpcurl`**:
-  - Use `"http://127.0.0.1:8332"` if running DATUM natively on the host (or with Docker `--network host` on Linux).
-  - Use `"http://host.docker.internal:8332"` if running DATUM in Docker on macOS/Windows (or Docker bridge mode on Linux).
-- **`stratum_v2.authority_key_file`**:
-  - Use `"/app/config/datum_sv2_authority.key"` for Docker so the key is saved inside your mounted `~/datum-config` folder. (For a native non-Docker build, set `"datum_sv2_authority.key"` or `"/etc/datum-gateway/datum_sv2_authority.key"`.)
-  - Keep this file safe and persistent: on first start, DATUM generates your Gateway's cryptographic keypair here. If you delete it, a new key is generated and your SV2 miners will reject the connection until updated.
 - **`mining.pool_address`**: Must be a valid mainnet Bitcoin address (`bc1...`, `1...`, or `3...`).
-- **`api.admin_password`**: Must be non-empty if you want to view `/clients` or `/config` in the web dashboard (the login username is always `admin`). Leaving it blank disables admin pages with a `403` error. Keep `"allow_insecure_auth": true` if you access the dashboard from Safari.
+- **`stratum_v2.authority_key_file`**: Keep this file safe and persistent. On first start, DATUM generates your Gateway's cryptographic keypair here; if you delete it, a new key is generated and your SV2 miners will reject the connection until updated.
+- **`api.admin_password`**: Must be non-empty to view `/clients` or `/config` in the web dashboard (login username is always `admin`); leaving it blank disables admin pages with a `403` error. Keep `"allow_insecure_auth": true` if you access the dashboard from Safari.
 
 ---
 
 ## Step 3: Build and Start DATUM Gateway
 
-Clone the repository and switch to the Stratum V2 branch (once merged into mainline releases, `master` or official packages can be used directly):
+Clone the repository and switch to the Stratum V2 branch (once merged into `OCEAN-xyz/datum_gateway`, `master` or official packages can be used directly):
 
 ```bash
-git clone https://github.com/OCEAN-xyz/datum_gateway.git
+git clone https://github.com/vincenzopalazzo/datum_gateway.git
 cd datum_gateway
 git checkout stratum-v2
 ```
@@ -139,7 +118,7 @@ Choose **Option A (Docker)** or **Option B (Build from Source)**.
    docker build -t datum_gateway .
    ```
 
-2. Make sure `"rpcurl"` in `~/datum-config/config.json` is set to `"http://host.docker.internal:8332"`, then start the container, replacing `192.168.1.66` with your machine's actual LAN IP:
+2. Start the container, replacing `192.168.1.66` with your machine's actual LAN IP:
    ```bash
    docker run -d \
      --name datum-gateway \
@@ -152,7 +131,7 @@ Choose **Option A (Docker)** or **Option B (Build from Source)**.
      -v ~/datum-config:/app/config \
      datum_gateway
    ```
-   *(Note: `-p 23335:23335` exposes the Stratum V2 port to your LAN miners, and `-e DATUM_HOST_IP` ensures the web dashboard displays your LAN IP in connection strings even if you open `http://localhost:7152`.)*
+   *(Note: `-p 23335:23335` exposes the Stratum V2 port to your LAN miners, and `-e DATUM_HOST_IP` ensures the web dashboard displays your LAN IP in connection strings even if you open `http://localhost:7152`. On Linux, add `--user "$(id -u):$(id -g)"` to the `docker run` command so the container can write `datum_sv2_authority.key` into `~/datum-config` without a permission error.)*
 
 3. Check the startup logs:
    ```bash
@@ -168,7 +147,7 @@ Choose **Option A (Docker)** or **Option B (Build from Source)**.
    curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
    source "$HOME/.cargo/env"
    ```
-   *(Alternative without Rust: build `libsecp256k1` v0.4+ with `-DSECP256K1_ENABLE_MODULE_ELLSWIFT=ON` and pass `-DDATUM_SV2_BACKEND=c` to `cmake`; see [STRATUM_V2.md](STRATUM_V2.md#building).)*
+   *(To build without Rust, see [STRATUM_V2.md](STRATUM_V2.md#building).)*
 
 2. Compile DATUM Gateway:
    ```bash
@@ -176,7 +155,7 @@ Choose **Option A (Docker)** or **Option B (Build from Source)**.
    cmake --build build -j$(nproc)
    ```
 
-3. Set `"authority_key_file": "datum_sv2_authority.key"` and `"rpcurl": "http://127.0.0.1:8332"` in `~/datum-config/config.json`, then run:
+3. Update `~/datum-config/config.json` for a native host run — set `"rpcurl": "http://127.0.0.1:8332"` and set `"authority_key_file"` to an absolute path inside `datum-config` (for example `"/home/<user>/datum-config/datum_sv2_authority.key"`; `~` is not expanded in `config.json`). Then run:
    ```bash
    ./build/datum_gateway -c ~/datum-config/config.json
    ```
